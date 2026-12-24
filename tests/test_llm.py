@@ -1,0 +1,86 @@
+"""The LLM brain, driven by a scripted chat model so that no API key is needed."""
+
+from langchain_core.language_models import BaseChatModel
+from langchain_core.messages import AIMessage
+from langchain_core.outputs import ChatGeneration, ChatResult
+
+from research_agent.brain import LLMBrain
+from research_agent.graph import MAX_ROUNDS
+
+
+class ScriptedModel(BaseChatModel):
+    """Replies according to which tools it was given: a stand-in for a tool-calling LLM."""
+
+    replies: dict
+    tools: list = []
+
+    @property
+    def _llm_type(self):
+        return "scripted"
+
+    def bind_tools(self, tools, **kwargs):
+        names = [getattr(t, "name", None) or getattr(t, "__name__", "") for t in tools]
+        return self.model_copy(update={"tools": names})
+
+    def _generate(self, messages, stop=None, run_manager=None, **kwargs):
+        step = {"Plan": "plan", "Gaps": "evaluate"}.get((self.tools or [""])[0]) or (
+            "act" if self.tools else "write"
+        )
+        reply = self.replies[step]
+        if isinstance(reply, Exception):
+            raise reply
+        return ChatResult(generations=[ChatGeneration(message=reply.model_copy(update={"id": None}))])
+
+
+def call(name, **args):
+    return AIMessage("", tool_calls=[{"name": name, "args": args, "id": "c1"}])
+
+
+GOOD = {
+    "plan": call("Plan", route="research", topic="OEE", sub_questions=["What is OEE?"]),
+    "act": call("search_documents", query="OEE", sub_question_id=1),
+    "evaluate": call("Gaps", unanswered=[]),
+    "write": AIMessage("OEE measures productive time [1, 99]."),
+}
+
+
+def ask(make_agent, run, **overrides):
+    brain = LLMBrain(ScriptedModel(replies={**GOOD, **overrides}))
+    state, path = run(make_agent(brain=brain), "What is OEE?")
+    return state, path, state["messages"][-1].content
+
+
+def test_invented_citations_are_removed(make_agent, run):
+    _, path, text = ask(make_agent, run)
+    assert path == ["planner", "researcher", "tools", "evaluator", "responder"]
+    assert "productive time [1]." in text and "99" not in text and "Sources:\n[1]" in text
+
+
+def test_uncited_answer_is_flagged(make_agent, run):
+    _, _, text = ask(make_agent, run, write=AIMessage("OEE is great."))
+    assert "cites no sources" in text
+
+
+def test_llm_outage_falls_back_to_rules(make_agent, run):
+    down = {step: ConnectionError("no route") for step in GOOD}
+    _, _, text = ask(make_agent, run, **down)
+    assert "Overall equipment effectiveness" in text
+    assert "The LLM failed at 'plan' (ConnectionError)" in text
+
+
+def test_unknown_tool_and_bad_arguments_do_not_crash(make_agent, run):
+    for bad in (call("no_such_tool", query="x"), call("search_documents", query="OEE")):
+        _, path, text = ask(make_agent, run, act=bad)
+        assert path[-1] == "responder" and "failed" in text
+
+
+def test_odd_sub_question_numbers_are_tolerated(make_agent, run):
+    for number in ("1", 7):
+        state, _, _ = ask(make_agent, run, act=call("search_documents", query="OEE", sub_question_id=number))
+        assert state["evidence"][0]["sub_questions"] == ["What is OEE?"]
+
+
+def test_model_that_never_calls_tools_cannot_loop_forever(make_agent, run):
+    _, path, text = ask(make_agent, run, act=AIMessage("I already know this."))
+    assert "tools" not in path and path.count("researcher") == MAX_ROUNDS
+    assert "will not guess" in text

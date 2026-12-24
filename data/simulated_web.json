@@ -1,0 +1,22 @@
+[
+  {
+    "title": "AI agents in manufacturing",
+    "source": "https://example.com/ai-agents-manufacturing",
+    "text": "AI agents in manufacturing are software that can read data from systems such as ERP and MES, decide on a next step and carry it out through tools. Common starting points are order entry, exception handling and production rescheduling, with a person approving actions that are hard to reverse."
+  },
+  {
+    "title": "Risks of AI agents in operations",
+    "source": "https://example.com/ai-agent-risks",
+    "text": "The main risks of AI agents in manufacturing operations are acting on wrong or outdated data, taking actions that nobody can trace, and holding wider permissions than the task needs. Audit logs, narrow permissions and human approval steps reduce these risks."
+  },
+  {
+    "title": "What is LangGraph?",
+    "source": "https://example.com/what-is-langgraph",
+    "text": "LangGraph is a library for building stateful agents as graphs. Nodes do the work, edges decide what runs next, and a checkpointer saves the state after each step so that a run can be resumed."
+  },
+  {
+    "title": "Digital twins explained",
+    "source": "https://example.com/digital-twins",
+    "text": "A digital twin is a virtual model of a physical asset that is kept up to date with live data. Manufacturers use digital twins to test a change to a line before making it on the real one."
+  }
+]
