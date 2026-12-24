@@ -69,8 +69,8 @@ def test_threads_are_isolated(make_agent, run):
 
 def test_state_survives_a_restart(tmp_path, run):
     db = tmp_path / "state.sqlite"
-    run(create_agent(web="simulated", db=db, llm=""), "What is OEE?")
-    state, _ = run(create_agent(web="simulated", db=db, llm=""), "How do I improve it?")
+    run(create_agent(web="simulated", db=db, models={}), "What is OEE?")
+    state, _ = run(create_agent(web="simulated", db=db, models={}), "How do I improve it?")
     assert state["sub_questions"] == ["How do I improve OEE"]
 
 

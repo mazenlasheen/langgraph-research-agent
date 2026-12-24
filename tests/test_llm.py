@@ -1,4 +1,4 @@
-"""The LLM brain, driven by a scripted chat model so that no API key is needed."""
+"""The LLM brain and model routing, driven by scripted chat models: no API key needed."""
 
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage
@@ -6,6 +6,7 @@ from langchain_core.outputs import ChatGeneration, ChatResult
 
 from research_agent.brain import LLMBrain
 from research_agent.graph import MAX_ROUNDS
+from research_agent.models import STEPS, DownModel, ModelRouter, models_from_env
 
 
 class ScriptedModel(BaseChatModel):
@@ -45,7 +46,8 @@ GOOD = {
 
 
 def ask(make_agent, run, **overrides):
-    brain = LLMBrain(ScriptedModel(replies={**GOOD, **overrides}))
+    model = ScriptedModel(replies={**GOOD, **overrides})
+    brain = LLMBrain(ModelRouter({step: ["test:main"] for step in STEPS}, load=lambda name: model))
     state, path = run(make_agent(brain=brain), "What is OEE?")
     return state, path, state["messages"][-1].content
 
@@ -65,7 +67,7 @@ def test_llm_outage_falls_back_to_rules(make_agent, run):
     down = {step: ConnectionError("no route") for step in GOOD}
     _, _, text = ask(make_agent, run, **down)
     assert "Overall equipment effectiveness" in text
-    assert "The LLM failed at 'plan' (ConnectionError)" in text
+    assert "No model could handle 'plan'" in text
 
 
 def test_unknown_tool_and_bad_arguments_do_not_crash(make_agent, run):
@@ -84,3 +86,53 @@ def test_model_that_never_calls_tools_cannot_loop_forever(make_agent, run):
     _, path, text = ask(make_agent, run, act=AIMessage("I already know this."))
     assert "tools" not in path and path.count("researcher") == MAX_ROUNDS
     assert "will not guess" in text
+
+
+def routed(make_agent, run, chains, models):
+    brain = LLMBrain(ModelRouter(chains, load=models.__getitem__))
+    state, _ = run(make_agent(brain=brain), "What is OEE?")
+    return state, [(c["step"], c["model"], bool(c["error"])) for c in state["calls"]]
+
+
+def test_each_step_uses_its_own_model(make_agent, run):
+    small, big = ScriptedModel(replies=GOOD), ScriptedModel(replies=GOOD)
+    chains = {"plan": ["small"], "act": ["small"], "evaluate": ["small"], "write": ["big"]}
+    _, calls = routed(make_agent, run, chains, {"small": small, "big": big})
+    assert [model for _, model, _ in calls] == ["small", "small", "small", "big"]
+
+
+def test_failover_and_failed_model_is_tried_last_afterwards(make_agent, run):
+    chains = {step: ["dead", "backup"] for step in STEPS}
+    models = {"dead": DownModel(), "backup": ScriptedModel(replies=GOOD)}
+    state, calls = routed(make_agent, run, chains, models)
+    assert calls[:2] == [("plan", "dead", True), ("plan", "backup", False)]
+    assert [model for _, model, _ in calls[2:]] == ["backup"] * 3  # the outage is paid for once
+    assert state["errors"] == []  # a model did the work, so there is nothing to disclose
+
+
+def test_unusable_reply_triggers_failover(make_agent, run):
+    bad = ScriptedModel(replies={**GOOD, "plan": AIMessage("no plan"), "write": AIMessage("  ")})
+    chains = {step: ["bad", "backup"] for step in ("plan", "write")}
+    state, calls = routed(make_agent, run, chains, {"bad": bad, "backup": ScriptedModel(replies=GOOD)})
+    assert calls[:2] == [("plan", "bad", True), ("plan", "backup", False)]
+    assert calls[-1] == ("write", "backup", False)
+
+
+def test_steps_without_a_model_use_rules_quietly(make_agent, run):
+    chains = {"write": ["big"]}
+    state, calls = routed(make_agent, run, chains, {"big": ScriptedModel(replies=GOOD)})
+    assert [model for _, model, _ in calls] == ["rules", "rules", "rules", "big"]
+    assert state["errors"] == []
+
+
+def test_models_are_read_from_the_environment(monkeypatch):
+    for variable in STEPS.values():
+        monkeypatch.delenv(variable, raising=False)
+    monkeypatch.setenv("LLM_MODEL", "a:small")
+    monkeypatch.setenv("WRITER_MODEL", "b:big, a:small")
+    assert models_from_env() == {
+        "plan": ["a:small"],
+        "act": ["a:small"],
+        "evaluate": ["a:small"],
+        "write": ["b:big", "a:small"],
+    }

@@ -5,6 +5,8 @@ from typing import Annotated, Literal, TypedDict
 from langchain_core.messages import AnyMessage
 from langgraph.graph.message import add_messages
 
+from .models import Call
+
 Route = Literal["research", "memory", "clarify"]
 
 
@@ -54,4 +56,5 @@ class AgentState(TypedDict, total=False):
     gaps: list[str]  # sub-questions that still lack evidence
     rounds: int  # research rounds used so far
     errors: list[str]  # failures to disclose in the answer
+    calls: list[Call]  # every model call this turn, for the run report
     scratch: Annotated[list[AnyMessage], add_messages]  # tool calls and results

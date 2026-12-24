@@ -7,18 +7,18 @@ A "brain" answers four questions, one for each reasoning node:
     evaluate  Which sub-questions still lack evidence?
     write     What is the answer?
 
-LLMBrain uses any tool-calling chat model. RuleBrain uses plain rules, so the project runs
+LLMBrain uses chat models, which can differ for each question. RuleBrain uses plain rules, so the project runs
 without an API key, its tests are repeatable, and there is a fallback when the LLM fails.
 """
 
 import re
 import uuid
 
-from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage, AnyMessage, HumanMessage, SystemMessage, ToolMessage
 from langchain_core.tools import BaseTool
 from pydantic import BaseModel, Field
 
+from .models import ModelRouter
 from .state import AgentState, Evidence, Route
 from .text import STOPWORDS, coverage, keywords, sentences, terms
 
@@ -187,21 +187,32 @@ UNTRUSTED = (
 
 
 class LLMBrain:
-    """The same four decisions, made by a chat model through tool calling."""
+    """The same four decisions, made by chat models through tool calling.
 
-    def __init__(self, model: BaseChatModel):
-        self.model = model
+    Model calls are logged in state["calls"]. The graph passes in a fresh list for each step.
+    """
 
-    def _structured(self, schema: type[BaseModel], system: str, user: str):
-        # Function calling is the structured-output method most providers support.
-        model = self.model.with_structured_output(schema, method="function_calling")
-        result = model.invoke([SystemMessage(system), HumanMessage(user)])
-        if result is None:
-            raise ValueError(f"model returned no {schema.__name__}")
-        return result
+    def __init__(self, router: ModelRouter):
+        self.router = router
+
+    def handles(self, step: str) -> bool:
+        return self.router.handles(step)
+
+    def _structured(self, step: str, state: AgentState, schema: type[BaseModel], system: str, user: str):
+        def use(model):
+            # Function calling is the structured-output method most providers support.
+            chain = model.with_structured_output(schema, method="function_calling", include_raw=True)
+            output = chain.invoke([SystemMessage(system), HumanMessage(user)])
+            if output["parsed"] is None:
+                raise output["parsing_error"] or ValueError(f"model returned no {schema.__name__}")
+            return output["raw"], output["parsed"]
+
+        return self.router.run(step, state["calls"], use)
 
     def plan(self, state: AgentState) -> Plan:
         plan = self._structured(
+            "plan",
+            state,
             Plan,
             "You plan research. Decide how to handle the latest message. Split a multi-part "
             "question into sub-questions that can each be searched on their own.",
@@ -220,16 +231,20 @@ class LLMBrain:
         numbered = "\n".join(
             f"{i}. {q}" for i, q in enumerate(state["sub_questions"], 1) if q in state["gaps"]
         )
-        reply = self.model.bind_tools(tools).invoke(
-            [
-                SystemMessage(
-                    "You are a researcher. Call tools to find evidence for each open "
-                    "sub-question, in parallel where possible. If an earlier search failed or "
-                    f"found nothing useful, change the query or the tool. {UNTRUSTED}"
-                ),
-                HumanMessage(f"Open sub-questions:\n{numbered}\n\nEarlier searches:\n{_attempts(state)}"),
-            ]
-        )
+        prompt = [
+            SystemMessage(
+                "You are a researcher. Call tools to find evidence for each open "
+                "sub-question, in parallel where possible. If an earlier search failed or "
+                f"found nothing useful, change the query or the tool. {UNTRUSTED}"
+            ),
+            HumanMessage(f"Open sub-questions:\n{numbered}\n\nEarlier searches:\n{_attempts(state)}"),
+        ]
+
+        def use(model):
+            reply = model.bind_tools(tools).invoke(prompt)
+            return reply, reply
+
+        reply = self.router.run("act", state["calls"], use)
         # Keep only the calls: any prose here is unsourced and must not reach the answer.
         return AIMessage(content="", tool_calls=reply.tool_calls)
 
@@ -240,6 +255,8 @@ class LLMBrain:
             return list(questions)
         numbered = "\n".join(f"{i}. {q}" for i, q in enumerate(questions, 1))
         gaps = self._structured(
+            "evaluate",
+            state,
             Gaps,
             "Judge whether the evidence is enough to answer each sub-question. Be strict: "
             f"mentioning the topic is not answering the question. {UNTRUSTED}",
@@ -252,23 +269,26 @@ class LLMBrain:
         questions = set(state["sub_questions"])
         if state["route"] == "research":
             evidence = [e for e in evidence if set(e["sub_questions"]) & questions]
-        reply = self.model.invoke(
-            [
-                SystemMessage(
-                    "Answer the user's latest message using only the evidence. Cite every "
-                    "factual sentence with its evidence number, like [2]. Do not write a "
-                    "source list; it is added for you. If the evidence does not cover "
-                    f"something, say so. {UNTRUSTED}"
-                ),
-                HumanMessage(
-                    f"Conversation:\n{_history(state['messages'][:-1])}\n\n"
-                    f"Evidence:\n{_passages(evidence[-20:])}\n\nLatest message: {state['question']}"
-                ),
-            ]
-        )
-        if not reply.text.strip():
-            raise ValueError("model returned an empty answer")
-        return reply.text
+        prompt = [
+            SystemMessage(
+                "Answer the user's latest message using only the evidence. Cite every "
+                "factual sentence with its evidence number, like [2]. Do not write a "
+                "source list; it is added for you. If the evidence does not cover "
+                f"something, say so. {UNTRUSTED}"
+            ),
+            HumanMessage(
+                f"Conversation:\n{_history(state['messages'][:-1])}\n\n"
+                f"Evidence:\n{_passages(evidence[-20:])}\n\nLatest message: {state['question']}"
+            ),
+        ]
+
+        def use(model):
+            reply = model.invoke(prompt)
+            if not reply.text.strip():
+                raise ValueError("model returned an empty answer")
+            return reply, reply.text
+
+        return self.router.run("write", state["calls"], use)
 
 
 # --- Prompt formatting -----------------------------------------------------------------

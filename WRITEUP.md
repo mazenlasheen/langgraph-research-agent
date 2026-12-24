@@ -27,6 +27,19 @@ flowchart TD
 State has two lifetimes. Messages, evidence and the topic build up over the conversation. The plan,
 tool calls, gaps and errors are working memory, which the planner resets on every turn.
 
+## The twist: a model for each step, with failover
+
+This comes from my work on multi-model agents and decentralised AI inference, where providers differ
+in cost and can disappear without warning. An agent should not depend on one model.
+
+The graph already separates four decisions, so each can have its own list of models. Planning and
+checking are short, structured tasks that suit a small or local model, while the final answer can use a
+stronger one. If a model is down or its reply is unusable, the next takes over, and the failed model is
+tried last for the rest of that turn. A run report shows the model, time and tokens for every step.
+
+The trade-offs are more configuration, and answers that can vary with the model that served them. The
+report makes that visible. Choosing models is manual for now, not learned from results.
+
 ## Design decisions and trade-offs
 
 **A fixed graph instead of one free-running agent.** A single agent with tools is shorter to write.
@@ -38,9 +51,9 @@ enough. Code limits the loop to three rounds, removes citations that match no ev
 answer when nothing was found. This proves that a cited source exists, not that it supports the
 sentence.
 
-**Two interchangeable brains.** `LLMBrain` uses a chat model. `RuleBrain` uses rules and quotes
+**Two interchangeable brains.** `LLMBrain` uses chat models. `RuleBrain` uses rules and quotes
 sentences from the sources. The rules let a reviewer run the project without a key, keep the tests
-repeatable, and take over if the LLM fails, which the answer then discloses. They are clearly weaker:
+repeatable, and take over if every model fails, which the answer then discloses. They are clearly weaker:
 they handle common phrasings, cannot combine sources, and match words rather than meaning.
 
 **BM25 instead of a vector database.** For a handful of documents it needs no embedding model or extra
@@ -54,7 +67,7 @@ process; several workers would need the Postgres checkpointer.
 
 - **A tool fails:** the error goes back to the researcher, which tries again within the round limit.
   The answer covers what it can, then names the failure and the unanswered part.
-- **The LLM fails:** that step uses the rules instead, and the answer says so.
+- **A model fails:** the next in the list takes over. If all fail, rules are used and the answer says so.
 - **Nothing is found:** the agent says so and does not guess.
 - **Empty or vague input:** the agent asks what to research, without calling any tool.
 
@@ -75,6 +88,6 @@ official API, and only that API can confirm an empty result. If it fails too, th
 2. **Check support:** test that each cited passage actually backs its sentence.
 3. **Read full pages:** web evidence is currently a search snippet or an article introduction.
 4. **Add human approval:** use LangGraph's `interrupt` to let a person edit the plan before research.
-5. **Test more models:** the LLM path is tested with a scripted model and a mock API server, not yet
-   compared across hosted models.
+5. **Compare models per step:** the LLM path is tested with scripted models and a mock API server, not
+   yet with hosted ones. Real scores would show where a cheap model is good enough.
 6. **Trim long conversations:** evidence is never removed, so a very long thread needs summarising.

@@ -1,10 +1,10 @@
-"""Scripted demo: a multi-step query, memory across turns and restarts, and a tool failure.
+"""Scripted demo: a multi-step query, memory across turns and restarts, and failures.
 
     python demo.py            simulated web search, so every run gives the same result
     python demo.py --live     real web search
     python demo.py --pause    wait for Enter between scenes (handy when presenting)
 
-It uses the LLM when LLM_MODEL is set, and the rule-based brain otherwise.
+It uses the models set in .env, and the rule-based brain for any step without one.
 """
 
 import sys
@@ -15,6 +15,7 @@ from dotenv import load_dotenv
 
 from research_agent.cli import ask
 from research_agent.graph import create_agent
+from research_agent.models import models_from_env
 
 
 def scene(title: str, question: str) -> None:
@@ -51,6 +52,13 @@ def main() -> None:
         question = "What is OEE, and what is a digital twin?"
         scene("5. Error handling: web search is down, so it answers what it can", question)
         ask(agent, "demo-outage", question)
+
+        # Put a dead model first in every chain. The next model takes over, or else the rules.
+        models = {step: ["down:first-choice", *names] for step, names in models_from_env().items()}
+        agent = create_agent(web=web, db=db, models=models)
+        question = "What is an MES?"
+        scene("6. Model failover: the first-choice model is down for every step", question)
+        ask(agent, "demo-failover", question)
 
 
 if __name__ == "__main__":

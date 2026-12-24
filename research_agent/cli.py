@@ -7,6 +7,7 @@ from dotenv import load_dotenv
 from langchain_core.messages import AIMessage, ToolMessage
 
 from .graph import create_agent
+from .models import report
 
 HELP = "Commands: /sources  /history  /new  /quit"
 
@@ -30,16 +31,18 @@ def describe(node: str, update: dict) -> list[str]:
 
 
 def ask(agent, thread: str, question: str) -> str:
-    """Run one turn on a thread, printing the trace. Returns the answer."""
+    """Run one turn on a thread, printing the trace and run report. Returns the answer."""
     config = {"configurable": {"thread_id": thread}}
-    answer = ""
+    answer, calls = "", []
     for step in agent.stream({"question": question}, config, stream_mode="updates"):
         for node, update in step.items():
             for line in describe(node, update):
                 print(f"  [{node}] {line}")
             if node == "responder":
-                answer = update["messages"][-1].content
+                answer, calls = update["messages"][-1].content, update["calls"]
     print(f"\n{answer}\n")
+    if calls:
+        print(f"{report(calls)}\n")
     return answer
 
 

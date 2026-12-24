@@ -10,6 +10,7 @@
 import os
 import re
 import sqlite3
+import time
 from pathlib import Path
 
 from langchain_core.messages import AIMessage, HumanMessage, RemoveMessage, ToolMessage
@@ -21,6 +22,7 @@ from langgraph.graph.message import REMOVE_ALL_MESSAGES
 from langgraph.prebuilt import ToolNode
 
 from .brain import LLMBrain, RuleBrain
+from .models import Call, ModelRouter, models_from_env
 from .state import AgentState, Evidence, merge_evidence
 from .tools import build_tools
 
@@ -41,15 +43,23 @@ class ResearchNodes:
         self.fallback = RuleBrain()
 
     def _decide(self, step: str, state: AgentState, *args):
-        """Ask the brain. If the LLM fails, use the rules instead and record that we did."""
-        errors = list(state.get("errors", []))
-        try:
-            return getattr(self.brain, step)(state, *args), errors
-        except Exception as exc:
-            if isinstance(self.brain, RuleBrain):
-                raise  # a bug in our own code: do not hide it
-            errors.append(f"The LLM failed at '{step}' ({type(exc).__name__}), so rules were used.")
-            return getattr(self.fallback, step)(state, *args), errors
+        """Make one decision. Returns it with the updated `errors` and `calls` fields.
+
+        Rules make the decision when no model is set for the step, or when every model that
+        is set has failed. Only the second case is a failure to disclose.
+        """
+        errors, calls = list(state.get("errors", [])), list(state.get("calls", []))
+        notes = {"errors": errors, "calls": calls}
+        if isinstance(self.brain, LLMBrain) and self.brain.handles(step):
+            try:
+                return getattr(self.brain, step)({**state, "calls": calls}, *args), notes
+            except Exception as exc:
+                errors.append(f"No model could handle '{step}' ({type(exc).__name__}), so rules were used.")
+        started = time.perf_counter()
+        result = getattr(self.fallback, step)(state, *args)
+        seconds = round(time.perf_counter() - started, 2)
+        calls.append(Call(step=step, model="rules", seconds=seconds, tokens=0, error=""))
+        return result, notes
 
     def planner(self, state: AgentState) -> dict:
         """Understand the question in context, reset working memory, choose a route."""
@@ -60,13 +70,15 @@ class ResearchNodes:
             "scratch": [RemoveMessage(id=REMOVE_ALL_MESSAGES)],
             "rounds": 0,
             "errors": [],
+            "calls": [],
             "sub_questions": [],
             "gaps": [],
         }
         if not question:
             return {**update, "route": "clarify"}
-        # `errors` still holds last turn's values here, so plan from a cleaned copy.
-        plan, errors = self._decide("plan", {**state, "question": question, "errors": []})
+        # The state still holds last turn's errors and calls here, so plan from a cleaned copy.
+        clean = {**state, "question": question, "errors": [], "calls": []}
+        plan, notes = self._decide("plan", clean)
         questions = plan.sub_questions if plan.route == "research" else []
         return {
             **update,
@@ -74,20 +86,20 @@ class ResearchNodes:
             "topic": plan.topic,
             "sub_questions": questions,
             "gaps": questions,
-            "errors": errors,
+            **notes,
         }
 
     def researcher(self, state: AgentState) -> dict:
         """Choose tool calls for the open sub-questions."""
-        message, errors = self._decide("act", state, self.tools)
-        return {"scratch": [message], "rounds": state["rounds"] + 1, "errors": errors}
+        message, notes = self._decide("act", state, self.tools)
+        return {"scratch": [message], "rounds": state["rounds"] + 1, **notes}
 
     def evaluator(self, state: AgentState) -> dict:
         """File what the tools returned as evidence, then check what is still missing."""
         new, errors = self._collect(state)
         evidence = merge_evidence(state.get("evidence"), new)
-        gaps, errors = self._decide("evaluate", {**state, "evidence": evidence, "errors": errors})
-        return {"evidence": new, "gaps": gaps, "errors": errors}
+        gaps, notes = self._decide("evaluate", {**state, "evidence": evidence, "errors": errors})
+        return {"evidence": new, "gaps": gaps, **notes}
 
     @staticmethod
     def _collect(state: AgentState) -> tuple[list[Evidence], list[str]]:
@@ -113,7 +125,8 @@ class ResearchNodes:
 
     def responder(self, state: AgentState) -> dict:
         """Write the answer, then check its citations in code before anyone sees it."""
-        route, errors = state["route"], state["errors"]
+        route = state["route"]
+        notes = {"errors": state["errors"], "calls": state["calls"]}
         evidence = state.get("evidence", [])
         if route == "clarify":
             text = "What would you like me to research? A topic or a specific question works best."
@@ -121,13 +134,13 @@ class ResearchNodes:
             # Nothing reliable was found. Say so, and never let a model fill the gap.
             text = "I could not find reliable sources for this, so I will not guess at an answer."
         else:
-            draft, errors = self._decide("write", state)
+            draft, notes = self._decide("write", state)
             text = cite(draft, evidence)
             if state["gaps"]:
                 text += "\n\nNot answered (no good source found): " + "; ".join(state["gaps"])
-        if errors:
-            text += "\n\nNote: " + " ".join(errors)
-        return {"messages": [AIMessage(text)], "errors": errors}
+        if notes["errors"]:
+            text += "\n\nNote: " + " ".join(notes["errors"])
+        return {"messages": [AIMessage(text)], **notes}
 
 
 def cite(draft: str, evidence: list[Evidence]) -> str:
@@ -183,15 +196,16 @@ def build_graph(brain, tools: list[BaseTool], checkpointer: BaseCheckpointSaver)
     return graph.compile(checkpointer=checkpointer)
 
 
-def create_agent(web: str | None = None, db: str | Path | None = None, llm: str | None = None):
-    """Build the agent from arguments, or from the environment variables in .env.example."""
-    llm = os.getenv("LLM_MODEL", "") if llm is None else llm
-    if llm:
-        from langchain.chat_models import init_chat_model
+def create_agent(
+    web: str | None = None,
+    db: str | Path | None = None,
+    models: dict[str, list[str]] | None = None,
+):
+    """Build the agent from arguments, or from the environment variables in .env.example.
 
-        brain = LLMBrain(init_chat_model(llm, temperature=0, timeout=60, max_retries=2))
-    else:
-        brain = RuleBrain()
+    `models` maps a step to its models in order of preference. An empty dict means rules only.
+    """
+    brain = LLMBrain(ModelRouter(models_from_env() if models is None else models))
     path = str(db or os.getenv("CHECKPOINT_DB") or "checkpoints.sqlite")
     saver = SqliteSaver(sqlite3.connect(path, check_same_thread=False))
     return build_graph(brain, build_tools(web or os.getenv("WEB_SEARCH") or "live"), saver)

@@ -7,8 +7,10 @@ conversation, including after a restart.
 - **Five nodes, three conditional edges:** planner, researcher, tools, evaluator, responder
 - **Two tools:** `search_documents` (local files, BM25) and `web_search` (live, no key needed)
 - **Persistent state:** a SQLite checkpoint for each conversation thread
+- **A model for each step, with failover:** cheap models for planning, a stronger one for writing,
+  and a run report showing which model did what
 - **Checked citations:** source numbers are validated in code, and invented ones are removed
-- **Runs without an API key:** add an LLM for better planning and writing
+- **Runs without an API key:** rules make the decisions until you add a model
 
 The design, diagram and trade-offs are in [WRITEUP.md](WRITEUP.md).
 
@@ -22,9 +24,31 @@ source .venv/bin/activate        # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
 ```
 
-To use an LLM, copy `.env.example` to `.env`, then set `LLM_MODEL` and the API key. Any model
-with tool calling works, including OpenAI-compatible and local ones. Providers other than
-OpenAI's API format also need their LangChain package, such as `langchain-anthropic`.
+To use an LLM, copy `.env.example` to `.env`, then set `LLM_MODEL` and the API key. OpenAI, Groq
+and local Ollama models work as installed, if the model supports tool calling. Other providers
+need their LangChain package, such as `langchain-anthropic`.
+
+### Choosing a model for each step
+
+```bash
+LLM_MODEL=ollama:your-local-model                                 # planner, researcher, evaluator
+WRITER_MODEL=openai:your-strong-model, ollama:your-local-model    # writer, with a backup
+```
+
+If a model is down, or its reply is unusable, the next in the list takes over. If they all fail,
+rules handle that step and the answer says so. A run report follows every answer. This one is from a
+test against a mock API, so the timings and token counts are not realistic:
+
+```text
+Run report
+  plan      openai:small                       0.03s  2 tokens
+  act       openai:small                       0.01s  2 tokens
+  evaluate  openai:small                       0.01s  2 tokens
+  write     down:big                           0.00s  FAILED (ConnectionError)
+  write     openai:big                         0.00s  2 tokens
+```
+
+`down:anything` is a built-in model that always fails, for trying this out.
 
 ## Run
 
@@ -41,7 +65,7 @@ In the chat, `/sources` lists the evidence, `/history` shows the conversation, `
 new thread and `/quit` exits.
 
 The demo covers a multi-step query, a follow-up that depends on saved state, a search that moves
-from documents to the web, a restart, and a tool outage. It uses simulated web results, which are
+from documents to the web, a restart, a tool outage and a model outage. It uses simulated web results, which are
 labelled as such. Add `--live` for real search.
 
 ## Example
@@ -65,6 +89,7 @@ you> What are the risks of AI agents in manufacturing?
 | `research_agent/state.py` | State fields, and the reducer that merges evidence |
 | `research_agent/graph.py` | Nodes, conditional edges, citation check, persistence |
 | `research_agent/brain.py` | Decisions: `LLMBrain`, and `RuleBrain` for no-key use and fallback |
+| `research_agent/models.py` | Model routing, failover and the run report |
 | `research_agent/tools.py` | The two tools and the web search backends |
 | `research_agent/text.py` | Tokenising and BM25 ranking |
 | `research_agent/cli.py` | Command line chat with a step-by-step trace |
