@@ -1,5 +1,8 @@
 # LangGraph Research Assistant
 
+**[Watch the demo video](docs/demo.mp4)** (2 min 26 s, no sound): all six demo scenes on a local Qwen 27B
+model, with simulated web results and long model waits shortened.
+
 An agent that takes a research question, splits it into sub-questions, gathers evidence with
 tools, checks whether that evidence is enough, and answers with sources. It remembers the
 conversation, including after a restart.
