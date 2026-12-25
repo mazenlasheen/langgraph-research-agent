@@ -38,7 +38,9 @@ stronger one. If a model is down or its reply is unusable, the next takes over, 
 tried last for the rest of that turn. A run report shows the model, time and tokens for every step.
 
 The trade-offs are more configuration, and answers that can vary with the model that served them. The
-report makes that visible. Choosing models is manual for now, not learned from results.
+report makes that visible. Choosing models is manual for now, not learned from results. Providers also
+differ in behaviour: Ollama cannot force a tool call, and a local Qwen model answered the planner in
+prose. Structured steps on Ollama therefore use an enforced JSON schema instead.
 
 ## Design decisions and trade-offs
 
@@ -88,6 +90,6 @@ official API, and only that API can confirm an empty result. If it fails too, th
 2. **Check support:** test that each cited passage actually backs its sentence.
 3. **Read full pages:** web evidence is currently a search snippet or an article introduction.
 4. **Add human approval:** use LangGraph's `interrupt` to let a person edit the plan before research.
-5. **Compare models per step:** the LLM path is tested with scripted models and a mock API server, not
-   yet with hosted ones. Real scores would show where a cheap model is good enough.
+5. **Compare models per step:** the LLM path has been run with a local 27B Qwen model through Ollama,
+   but not yet with hosted models. Real scores would show where a cheap model is good enough.
 6. **Trim long conversations:** evidence is never removed, so a very long thread needs summarising.

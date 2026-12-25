@@ -2,6 +2,7 @@
 
 from types import SimpleNamespace
 
+import httpx
 import pytest
 
 from research_agent import tools
@@ -37,3 +38,15 @@ def test_results_without_a_usable_link_are_dropped(monkeypatch):
     fake = SimpleNamespace(text=lambda query, **kwargs: rows)
     monkeypatch.setattr("ddgs.DDGS", lambda **kwargs: fake)
     assert [hit["source"] for hit in tools._ddgs("x")] == ["https://example.com"]
+
+
+def test_wikipedia_rate_limit_is_retried_once(monkeypatch):
+    page = {"index": 1, "title": "T", "fullurl": "https://en.wikipedia.org/wiki/T", "extract": "text"}
+    request = httpx.Request("GET", "https://en.wikipedia.org")
+    replies = [
+        httpx.Response(429, request=request),
+        httpx.Response(200, json={"query": {"pages": {"1": page}}}, request=request),
+    ]
+    monkeypatch.setattr(tools.httpx, "get", lambda **kwargs: replies.pop(0))
+    monkeypatch.setattr(tools.time, "sleep", lambda seconds: None)
+    assert tools._wikipedia("x")[0]["source"] == page["fullurl"]

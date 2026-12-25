@@ -7,6 +7,7 @@ for the LLM, and structured passages that the graph stores as evidence.
 import json
 import os
 import re
+import time
 from collections.abc import Callable
 from pathlib import Path
 
@@ -16,6 +17,7 @@ from langchain_core.tools import BaseTool, tool
 from .text import BM25, coverage, keywords
 
 DATA_DIR = Path(__file__).resolve().parent.parent / "data"
+REPO = "https://github.com/mazenlasheen/langgraph-research-agent"  # Wikipedia asks for a contact
 WebBackend = Callable[[str], list[dict]]
 
 
@@ -59,9 +61,9 @@ def _ddgs(query: str) -> list[dict]:
 
 def _wikipedia(query: str) -> list[dict]:
     """Introductions of the best matching articles, in rank order."""
-    reply = httpx.get(
-        "https://en.wikipedia.org/w/api.php",
-        params={
+    request = {
+        "url": "https://en.wikipedia.org/w/api.php",
+        "params": {
             "action": "query",
             "format": "json",
             "generator": "search",
@@ -73,9 +75,13 @@ def _wikipedia(query: str) -> list[dict]:
             "exlimit": "max",
             "inprop": "url",
         },
-        headers={"User-Agent": "langgraph-research-agent/1.0 (demo project)"},
-        timeout=10,
-    )
+        "headers": {"User-Agent": f"langgraph-research-agent/1.0 ({REPO})"},
+        "timeout": 10,
+    }
+    reply = httpx.get(**request)
+    if reply.status_code == 429:  # searches run in parallel, which can hit the rate limit
+        time.sleep(2)
+        reply = httpx.get(**request)
     reply.raise_for_status()
     pages = sorted(reply.json().get("query", {}).get("pages", {}).values(), key=lambda p: p["index"])
     return [
