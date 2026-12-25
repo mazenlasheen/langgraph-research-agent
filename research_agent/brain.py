@@ -220,7 +220,8 @@ class LLMBrain:
             state,
             Plan,
             "You plan research. Decide how to handle the latest message. Split a multi-part "
-            "question into sub-questions that can each be searched on their own. Your own "
+            "question into sub-questions that can each be searched on their own. Use as few as "
+            "possible, usually one for each thing asked, and add nothing the user did not ask. Your own "
             "knowledge is not a source: choose memory only if the conversation below has the answer.",
             f"Conversation:\n{_history(state.get('messages', []))}\n\n"
             f"Evidence already gathered:\n{_titles(state.get('evidence', []))}\n\n"
