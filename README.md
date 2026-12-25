@@ -26,7 +26,7 @@ pip install -r requirements.txt
 
 To use an LLM, copy `.env.example` to `.env`, then set `LLM_MODEL` and the API key. OpenAI, Groq
 and local Ollama models work as installed, if the model supports tool calling. Other providers
-need their LangChain package, such as `langchain-anthropic`.
+need their LangChain package, such as `langchain-anthropic`. For Ollama, make sure it is running first.
 
 ### Choosing a model for each step
 
@@ -36,16 +36,17 @@ WRITER_MODEL=openai:your-strong-model, ollama:your-local-model    # writer, with
 ```
 
 If a model is down, or its reply is unusable, the next in the list takes over. If they all fail,
-rules handle that step and the answer says so. A run report follows every answer. This one is from a
-test against a mock API, so the timings and token counts are not realistic:
+rules handle that step and the answer says so. A run report follows every answer. In this one, from
+scene 6 of the demo, a local Qwen model takes over from a dead first choice:
 
 ```text
 Run report
-  plan      openai:small                       0.03s  2 tokens
-  act       openai:small                       0.01s  2 tokens
-  evaluate  openai:small                       0.01s  2 tokens
-  write     down:big                           0.00s  FAILED (ConnectionError)
-  write     openai:big                         0.00s  2 tokens
+  plan      down:first-choice                  0.00s  FAILED (ConnectionError)
+  plan      ...oth/Qwen3.8-27B-GGUF:UD-IQ3_S   3.57s  527 tokens
+  act       ...oth/Qwen3.8-27B-GGUF:UD-IQ3_S   5.03s  863 tokens
+  evaluate  ...oth/Qwen3.8-27B-GGUF:UD-IQ3_S   8.91s  1080 tokens
+  write     ...oth/Qwen3.8-27B-GGUF:UD-IQ3_S   9.65s  1047 tokens
+  total                                       27.16s  3517 tokens
 ```
 
 `down:anything` is a built-in model that always fails, for trying this out.

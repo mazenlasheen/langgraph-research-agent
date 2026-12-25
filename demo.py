@@ -40,7 +40,7 @@ def main() -> None:
         ask(agent, "demo", question)
 
         question = "What are the risks of AI agents in manufacturing?"
-        scene("3. Conditional loop: the documents fall short, so it goes to the web", question)
+        scene("3. Choosing tools: the documents do not cover this, so it needs the web", question)
         ask(agent, "demo", question)
 
         agent = create_agent(web=web, db=db)  # a new agent object that shares only the file
