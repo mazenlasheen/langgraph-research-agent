@@ -153,3 +153,10 @@ def test_ollama_gets_a_json_schema_because_it_cannot_force_tool_calls(make_agent
     _, calls = routed(make_agent, run, {s: ["o"] for s in STEPS}, {"o": FakeOllama(replies=GOOD)})
     assert seen == ["json_schema", "json_schema"]
     assert not any(failed for _, _, failed in calls)
+
+
+def test_memory_route_on_the_first_turn_becomes_research(make_agent, run):
+    memory = call("Plan", route="memory", topic="OEE", sub_questions=[])
+    state, path, _ = ask(make_agent, run, plan=memory)
+    assert state["sub_questions"] == ["What is OEE?"] and "tools" in path
+    assert state["errors"] == []

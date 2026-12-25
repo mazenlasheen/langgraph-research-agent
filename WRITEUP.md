@@ -38,9 +38,9 @@ stronger one. If a model is down or its reply is unusable, the next takes over, 
 tried last for the rest of that turn. A run report shows the model, time and tokens for every step.
 
 The trade-offs are more configuration, and answers that can vary with the model that served them. The
-report makes that visible. Choosing models is manual for now, not learned from results. Providers also
-differ in behaviour: Ollama cannot force a tool call, and a local Qwen model answered the planner in
-prose. Structured steps on Ollama therefore use an enforced JSON schema instead.
+report makes that visible. Choosing models is manual for now, not learned from results. Models also
+differ in behaviour. A local Qwen model chose "answer from memory" for a first question that it thought
+it knew, so code now rules that route out until there is a conversation to remember.
 
 ## Design decisions and trade-offs
 

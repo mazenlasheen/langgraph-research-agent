@@ -220,16 +220,18 @@ class LLMBrain:
             state,
             Plan,
             "You plan research. Decide how to handle the latest message. Split a multi-part "
-            "question into sub-questions that can each be searched on their own.",
+            "question into sub-questions that can each be searched on their own. Your own "
+            "knowledge is not a source: choose memory only if the conversation below has the answer.",
             f"Conversation:\n{_history(state.get('messages', []))}\n\n"
             f"Evidence already gathered:\n{_titles(state.get('evidence', []))}\n\n"
             f"Latest message: {state['question']}",
         )
         plan.sub_questions = [q.strip() for q in plan.sub_questions if q.strip()][:4]
+        if plan.route == "memory" and not state.get("messages"):
+            # Models pick this for questions they think they know. The answer needs sources.
+            plan.route = "research"
         if plan.route == "research" and not plan.sub_questions:
             plan.sub_questions = [state["question"]]
-        if plan.route == "memory" and not state.get("messages"):
-            raise ValueError("model chose memory on the first turn")
         return plan
 
     def act(self, state: AgentState, tools: list[BaseTool]) -> AIMessage:
