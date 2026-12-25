@@ -37,7 +37,7 @@ def ask(agent, thread: str, question: str) -> str:
     for step in agent.stream({"question": question}, config, stream_mode="updates"):
         for node, update in step.items():
             for line in describe(node, update):
-                print(f"  [{node}] {line}")
+                print(f"  [{node}] {line}", flush=True)
             if node == "responder":
                 answer, calls = update["messages"][-1].content, update["calls"]
     print(f"\n{answer}\n")

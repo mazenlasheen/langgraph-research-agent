@@ -200,9 +200,14 @@ class LLMBrain:
 
     def _structured(self, step: str, state: AgentState, schema: type[BaseModel], system: str, user: str):
         def use(model):
-            # Function calling is the structured-output method most providers support.
-            chain = model.with_structured_output(schema, method="function_calling", include_raw=True)
-            output = chain.invoke([SystemMessage(system), HumanMessage(user)])
+            method, instructions = "function_calling", system
+            if model._llm_type == "chat-ollama":
+                # Ollama cannot force a tool call, so a model may reply in prose instead. It can
+                # enforce a JSON schema, but does not show the field descriptions to the model.
+                method = "json_schema"
+                instructions += f"\nReply in JSON that fits this schema: {schema.model_json_schema()}"
+            chain = model.with_structured_output(schema, method=method, include_raw=True)
+            output = chain.invoke([SystemMessage(instructions), HumanMessage(user)])
             if output["parsed"] is None:
                 raise output["parsing_error"] or ValueError(f"model returned no {schema.__name__}")
             return output["raw"], output["parsed"]

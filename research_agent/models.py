@@ -64,6 +64,9 @@ def load_model(name: str) -> BaseChatModel:
         return DownModel()
     from langchain.chat_models import init_chat_model
 
+    if name.startswith("ollama:"):
+        # Local models are slower, and Ollama's default context is too short for the evidence.
+        return init_chat_model(name, temperature=0, num_ctx=8192, client_kwargs={"timeout": 300})
     return init_chat_model(name, temperature=0, timeout=60, max_retries=1)
 
 
@@ -105,8 +108,9 @@ def report(calls: list[Call]) -> str:
     """The run report: which model did what, how long it took and what it used."""
     lines = ["Run report"]
     for c in calls:
+        name = c["model"] if len(c["model"]) <= 32 else "..." + c["model"][-29:]
         outcome = f"FAILED ({c['error']})" if c["error"] else f"{c['tokens']} tokens"
-        lines.append(f"  {c['step']:<9} {c['model']:<32} {c['seconds']:>6.2f}s  {outcome}")
+        lines.append(f"  {c['step']:<9} {name:<32} {c['seconds']:>6.2f}s  {outcome}")
     total = sum(c["tokens"] for c in calls)
     lines.append(f"  {'total':<42} {sum(c['seconds'] for c in calls):>6.2f}s  {total} tokens")
     return "\n".join(lines)

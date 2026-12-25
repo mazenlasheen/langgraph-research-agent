@@ -136,3 +136,20 @@ def test_models_are_read_from_the_environment(monkeypatch):
         "evaluate": ["a:small"],
         "write": ["b:big", "a:small"],
     }
+
+
+def test_ollama_gets_a_json_schema_because_it_cannot_force_tool_calls(make_agent, run):
+    seen = []
+
+    class FakeOllama(ScriptedModel):
+        @property
+        def _llm_type(self):
+            return "chat-ollama"
+
+        def with_structured_output(self, schema, *, method, include_raw):
+            seen.append(method)
+            return super().with_structured_output(schema, include_raw=include_raw)
+
+    _, calls = routed(make_agent, run, {s: ["o"] for s in STEPS}, {"o": FakeOllama(replies=GOOD)})
+    assert seen == ["json_schema", "json_schema"]
+    assert not any(failed for _, _, failed in calls)
